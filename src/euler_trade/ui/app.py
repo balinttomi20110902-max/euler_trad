@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 import sys
 import numpy as np
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from euler_trade.backtest.stops import compute_atr
 from euler_trade.backtest.trade_log import write_trades_csv
 from euler_trade.backtest.benchmark import compare_with_buy_and_hold
 from euler_trade.backtest.engine import BacktestConfig
@@ -224,6 +226,10 @@ class EulerMainWindow(QMainWindow):
         self.allow_short_chk.setChecked(True)
         self.allow_short_chk.stateChanged.connect(self.run_simulation)
         view_controls.addWidget(self.allow_short_chk)
+        self.stop_chk = QCheckBox("Stop-loss (2×ATR) + 1% kockázat")
+        self.stop_chk.setChecked(True)
+        self.stop_chk.stateChanged.connect(self.run_simulation)
+        view_controls.addWidget(self.stop_chk)
         self.save_trades_btn = QPushButton("Kötések mentése (CSV)")
         self.save_trades_btn.clicked.connect(self.save_trades_dialog)
         view_controls.addWidget(self.save_trades_btn)
@@ -331,7 +337,13 @@ class EulerMainWindow(QMainWindow):
             slippage_bps=self.slippage_spin.value(),
         )
         report = compare_with_buy_and_hold(
-            df["close"].tolist(), intents, config, opens=df["open"].tolist()
+            df["close"].tolist(),
+            intents,
+            replace(config, stop_atr_mult=2.0 if self.stop_chk.isChecked() else None),
+            opens=df["open"].tolist(),
+            highs=df["high"].tolist(),
+            lows=df["low"].tolist(),
+            atr=compute_atr(df),
         )
 
         self.last_trades = report.strategy.trades
