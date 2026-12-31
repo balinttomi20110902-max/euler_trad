@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from euler_trade.backtest.trade_log import write_trades_csv
 from euler_trade.backtest.benchmark import compare_with_buy_and_hold
 from euler_trade.backtest.engine import BacktestConfig
 from euler_trade.data.loader import load_ohlcv_csv
@@ -223,6 +224,9 @@ class EulerMainWindow(QMainWindow):
         self.allow_short_chk.setChecked(True)
         self.allow_short_chk.stateChanged.connect(self.run_simulation)
         view_controls.addWidget(self.allow_short_chk)
+        self.save_trades_btn = QPushButton("Kötések mentése (CSV)")
+        self.save_trades_btn.clicked.connect(self.save_trades_dialog)
+        view_controls.addWidget(self.save_trades_btn)
         view_controls.addWidget(
             QLabel("Tipp: húzás = mozgatás, görgő = zoom, Shift+görgő = Y zoom, Alt+görgő = X zoom")
         )
@@ -287,6 +291,16 @@ class EulerMainWindow(QMainWindow):
         self.source_label.setText(f"Source: {self.source_label_text}")
         self.run_simulation()
 
+    def save_trades_dialog(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Kötések mentése", "kotesek.csv", "CSV (*.csv)")
+        if path:
+            self.save_trades(path)
+
+    def save_trades(self, path: str) -> None:
+        col = next((c for c in ("timestamp", "datetime", "date", "time") if c in self.last_df.columns), None)
+        times = None if col is None else self.last_df[col].tolist()
+        write_trades_csv(self.last_trades, path, times)
+
     def run_simulation(self) -> None:
         df = self.current_df
         if len(df) < 15:
@@ -319,6 +333,9 @@ class EulerMainWindow(QMainWindow):
         report = compare_with_buy_and_hold(
             df["close"].tolist(), intents, config, opens=df["open"].tolist()
         )
+
+        self.last_trades = report.strategy.trades
+        self.last_df = df
 
         strat_eq = [config.initial_capital] + [p.equity for p in report.strategy.points]
         bh_eq = [config.initial_capital] + [p.equity for p in report.buy_and_hold.points]
