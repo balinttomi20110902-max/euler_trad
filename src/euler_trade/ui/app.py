@@ -219,6 +219,10 @@ class EulerMainWindow(QMainWindow):
         view_controls.addWidget(self.chart_mode_combo)
         view_controls.addWidget(self.show_signals_chk)
         view_controls.addWidget(self.show_sma_chk)
+        self.allow_short_chk = QCheckBox("Short engedélyezve")
+        self.allow_short_chk.setChecked(True)
+        self.allow_short_chk.stateChanged.connect(self.run_simulation)
+        view_controls.addWidget(self.allow_short_chk)
         view_controls.addWidget(
             QLabel("Tipp: húzás = mozgatás, görgő = zoom, Shift+görgő = Y zoom, Alt+görgő = X zoom")
         )
@@ -242,7 +246,13 @@ class EulerMainWindow(QMainWindow):
         self.dd_plot.showGrid(x=True, y=True, alpha=0.3)
         self.dd_plot.setXLink(self.main_plot)
 
+        self.q_plot = self.graphics.addPlot(row=2, col=0, viewBox=TrackpadViewBox())
+        self.q_plot.setLabel("left", "Q")
+        self.q_plot.showGrid(x=True, y=True, alpha=0.3)
+        self.q_plot.setXLink(self.main_plot)
+
         self.graphics.ci.layout.setRowStretchFactor(0, 3)
+        self.graphics.ci.layout.setRowStretchFactor(2, 1)
         self.graphics.ci.layout.setRowStretchFactor(1, 1)
         layout.addWidget(self.graphics)
 
@@ -252,6 +262,7 @@ class EulerMainWindow(QMainWindow):
     def reset_view(self) -> None:
         self.main_plot.enableAutoRange()
         self.dd_plot.enableAutoRange()
+        self.q_plot.enableAutoRange()
 
     def load_csv_dialog(self) -> None:
         file_path, _ = QFileDialog.getOpenFileName(
@@ -292,6 +303,7 @@ class EulerMainWindow(QMainWindow):
                 entry_q=entry_q,
                 exit_q=exit_q,
                 cooldown_bars=self.cooldown_spin.value(),
+                allow_short=self.allow_short_chk.isChecked(),
             )
         )
         intents = [
@@ -306,8 +318,8 @@ class EulerMainWindow(QMainWindow):
         )
         report = compare_with_buy_and_hold(df["close"].tolist(), intents, config)
 
-        strat_eq = [p.equity for p in report.strategy.points]
-        bh_eq = [p.equity for p in report.buy_and_hold.points]
+        strat_eq = [config.initial_capital] + [p.equity for p in report.strategy.points]
+        bh_eq = [config.initial_capital] + [p.equity for p in report.buy_and_hold.points]
         dd_strat = _compute_drawdown_pct(strat_eq)
         dd_bh = _compute_drawdown_pct(bh_eq)
         x = list(range(len(strat_eq)))
@@ -358,6 +370,13 @@ class EulerMainWindow(QMainWindow):
 
         self.dd_plot.plot(x, dd_strat, pen=pg.mkPen(width=1.8, color="#ff5252"), fillLevel=0, brush=(255, 82, 82, 55), name="EMSV DD %")
         self.dd_plot.plot(x, dd_bh, pen=pg.mkPen(width=1.2, color="#4dd0e1"), name="B&H DD %")
+
+        q_values = [engine.evaluate(item).q_score for item in emsv_inputs]
+        q_arr = np.array([np.nan if q is None else q for q in q_values], dtype=float)
+        self.q_plot.clear()
+        self.q_plot.plot(np.arange(len(q_arr)), q_arr, pen=pg.mkPen(width=1.4, color="#b39ddb"), connect="finite")
+        for level, color in ((entry_q, "#00e676"), (-entry_q, "#ff5252"), (exit_q, "#888888"), (-exit_q, "#888888")):
+            self.q_plot.addLine(y=level, pen=pg.mkPen(color, style=Qt.DashLine))
 
         self.reset_view()
 
