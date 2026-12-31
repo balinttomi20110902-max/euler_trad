@@ -12,5 +12,28 @@ def test_hysteresis_and_cooldown_blocks_whipsaw() -> None:
     assert pf.step(r_buy).action == Action.BUY
     assert pf.step(r_sell).action == Action.BUY   # cooldown: 3 -> 2
     assert pf.step(r_sell).action == Action.BUY   # cooldown: 2 -> 1
+    assert pf.step(r_sell).action == Action.BUY   # cooldown: 3. tiltott gyertya
     assert pf.step(r_sell).action == Action.SELL  # cooldown lejárt (1 -> 0), flip engedélyezett
     assert pf.step(r_mid).action == Action.SELL   # hiszterézis sávban (0.2 > 0.15)
+
+
+def _r(q: float) -> EMSVResult:
+    return EMSVResult(q_score=q, state=MarketState.MIXED_NEUTRAL, w_available=1.0)
+
+
+def test_weak_opposite_signal_closes_position() -> None:
+    for entry, weak in ((0.5, -0.2), (-0.5, 0.2)):
+        pf = PolicyFilter(PolicyConfig(cooldown_bars=0))
+        pf.step(_r(entry))
+        assert pf.step(_r(weak)).action == Action.FLAT
+
+
+def test_size_is_fixed_at_entry() -> None:
+    pf = PolicyFilter(PolicyConfig())
+    assert pf.step(_r(0.5)).size == 0.5
+    assert pf.step(_r(0.9)).size == 0.5
+
+
+def test_short_can_be_disabled() -> None:
+    pf = PolicyFilter(PolicyConfig(allow_short=False))
+    assert pf.step(_r(-0.9)).action == Action.FLAT
