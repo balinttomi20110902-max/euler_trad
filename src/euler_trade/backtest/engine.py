@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from euler_trade.backtest.trade_log import Trade
 from euler_trade.strategy.policy import Action, TradeIntent
 
 
@@ -28,6 +29,7 @@ class BacktestSummary:
     trade_count: int
     total_costs_paid: float
     points: list[BacktestPoint]
+    trades: list[Trade] = field(default_factory=list)
 
 
 def _target_from_intent(intent: TradeIntent) -> float:
@@ -58,6 +60,8 @@ def run_backtest(
     trade_count = 0
     total_costs = 0.0
     points: list[BacktestPoint] = []
+    trades: list[Trade] = []
+    open_trade: Trade | None = None
 
     cost_rate_per_turnover = (config.fee_bps + config.spread_bps + config.slippage_bps) / 10_000.0
 
@@ -78,6 +82,30 @@ def run_backtest(
             trade_count += 1
         cost_paid = equity * turnover * cost_rate_per_turnover
         total_costs += cost_paid
+
+        # kötésnapló: új kötés akkor, ha az irány változik
+        if (desired_pos > 0) - (desired_pos < 0) != (pos > 0) - (pos < 0):
+            exit_fee = equity * abs(pos) * cost_rate_per_turnover
+            if open_trade is not None:
+                open_trade.fees += exit_fee
+                open_trade.exit_step = i
+                open_trade.exit_price = fill_price
+                open_trade.exit_reason = intents[i - 1].reason
+                open_trade.net_pnl = equity - exit_fee - open_trade.start_equity
+                open_trade = None
+            if desired_pos != 0:
+                open_trade = Trade(
+                    entry_step=i,
+                    direction="LONG" if desired_pos > 0 else "SHORT",
+                    weight=abs(desired_pos),
+                    entry_price=fill_price,
+                    entry_reason=intents[i - 1].reason,
+                    start_equity=equity - exit_fee,
+                    fees=equity * abs(desired_pos) * cost_rate_per_turnover,
+                )
+                trades.append(open_trade)
+        elif open_trade is not None:
+            open_trade.fees += cost_paid
 
         pos = desired_pos
         gross_pnl = equity * pos * (curr_price - fill_price) / fill_price
@@ -100,6 +128,9 @@ def run_backtest(
             )
         )
 
+    if open_trade is not None:
+        open_trade.net_pnl = equity - open_trade.start_equity
+
     total_ret_pct = ((equity - config.initial_capital) / config.initial_capital) * 100.0
     return BacktestSummary(
         final_equity=round(equity, 4),
@@ -108,4 +139,5 @@ def run_backtest(
         trade_count=trade_count,
         total_costs_paid=round(total_costs, 4),
         points=points,
+        trades=trades,
     )
