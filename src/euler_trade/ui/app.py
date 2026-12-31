@@ -316,7 +316,9 @@ class EulerMainWindow(QMainWindow):
             spread_bps=self.spread_spin.value(),
             slippage_bps=self.slippage_spin.value(),
         )
-        report = compare_with_buy_and_hold(df["close"].tolist(), intents, config)
+        report = compare_with_buy_and_hold(
+            df["close"].tolist(), intents, config, opens=df["open"].tolist()
+        )
 
         strat_eq = [config.initial_capital] + [p.equity for p in report.strategy.points]
         bh_eq = [config.initial_capital] + [p.equity for p in report.buy_and_hold.points]
