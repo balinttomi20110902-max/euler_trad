@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from euler_trade.backtest.metrics import compute_metrics, format_metrics
 from euler_trade.backtest.stops import compute_atr
 from euler_trade.backtest.trade_log import write_trades_csv
 from euler_trade.backtest.benchmark import compare_with_buy_and_hold
@@ -417,6 +418,16 @@ class EulerMainWindow(QMainWindow):
             f"Excess: {report.excess_return_pct}% | Trades: {report.strategy.trade_count} | "
             f"Costs: {report.strategy.total_costs_paid}"
         )
+
+        col = next((c for c in ("timestamp", "datetime", "date", "time") if c in df.columns), None)
+        per_year = 252.0
+        if col is not None:
+            t = pd.to_datetime(df[col])
+            days = (t.iloc[-1] - t.iloc[0]).total_seconds() / 86400
+            if days > 0:
+                per_year = (len(df) - 1) / (days / 365.25)
+        metrics = compute_metrics(strat_eq, report.strategy.trades, per_year)
+        self.summary_label.setText(self.summary_label.text() + "\n" + format_metrics(metrics))
 
 
 def main() -> None:
