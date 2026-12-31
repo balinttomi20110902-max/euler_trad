@@ -43,9 +43,13 @@ def run_backtest(
     prices: list[float],
     intents: list[TradeIntent],
     config: BacktestConfig = BacktestConfig(),
+    opens: list[float] | None = None,
 ) -> BacktestSummary:
     if len(prices) < 2 or len(intents) != len(prices):
         raise ValueError("prices legalább 2 elemű legyen, és intents hossza egyezzen meg vele.")
+
+    if opens is not None and len(opens) != len(prices):
+        raise ValueError("opens hossza egyezzen meg a prices hosszával.")
 
     equity = config.initial_capital
     peak = equity
@@ -61,7 +65,13 @@ def run_backtest(
         prev_price = prices[i - 1]
         curr_price = prices[i]
         price_ret = (curr_price - prev_price) / prev_price
+        # nyitóár nélkül a régi viselkedés: teljesülés az előző záróáron
+        fill_price = prev_price if opens is None else opens[i]
 
+        # 1. a régi pozíció viszi át az éjszakát: előző záró -> mai nyitó
+        equity += equity * pos * (fill_price - prev_price) / prev_price
+
+        # 2. váltás a mai nyitóáron, az előző záráskor hozott döntés alapján
         desired_pos = _target_from_intent(intents[i - 1])
         turnover = abs(desired_pos - pos)
         if turnover > 0:
@@ -70,7 +80,7 @@ def run_backtest(
         total_costs += cost_paid
 
         pos = desired_pos
-        gross_pnl = equity * pos * price_ret
+        gross_pnl = equity * pos * (curr_price - fill_price) / fill_price
         equity = equity + gross_pnl - cost_paid
 
         if equity > peak:

@@ -15,11 +15,12 @@ def compare_with_buy_and_hold(
     prices: list[float],
     intents: list[TradeIntent],
     config: BacktestConfig = BacktestConfig(),
+    opens: list[float] | None = None,
 ) -> BenchmarkReport:
-    strategy_summary = run_backtest(prices, intents, config)
+    strategy_summary = run_backtest(prices, intents, config, opens)
 
     bh_intents = [TradeIntent(Action.BUY, 1.0, "buy_and_hold") for _ in prices]
-    bh_summary = run_backtest(prices, bh_intents, config)
+    bh_summary = run_backtest(prices, bh_intents, config, opens)
 
     excess_return = round(strategy_summary.total_return_pct - bh_summary.total_return_pct, 4)
     drawdown_diff = round(strategy_summary.max_drawdown_pct - bh_summary.max_drawdown_pct, 4)
