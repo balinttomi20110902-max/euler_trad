@@ -29,6 +29,7 @@ class PolicyConfig:
     max_volatility: float = 0.92   # e fölött FLAT
     min_liquidity: float = 0.15    # e alatt FLAT
     min_size: float = 0.15
+    allow_short: bool = True
 
 
 class PolicyFilter:
@@ -38,6 +39,7 @@ class PolicyFilter:
         self.config = config
         self.current_action: Action = Action.FLAT
         self._cooldown_left: int = 0
+        self.current_size: float = 0.0  # belépéskor rögzített méret
 
     def step(
         self,
@@ -68,7 +70,7 @@ class PolicyFilter:
 
         # Ha cooldown fut, tartjuk az aktuális pozíciót (nem rángatjuk ki-be).
         if self._cooldown_left > 0:
-            size = base_size if self.current_action != Action.FLAT else 0.0
+            size = self.current_size if self.current_action != Action.FLAT else 0.0
             return TradeIntent(self.current_action, size, "cooldown_hold")
 
         desired = self.current_action
@@ -85,22 +87,28 @@ class PolicyFilter:
             if q <= -cfg.entry_q:
                 desired = Action.SELL
                 reason = "flip_sell"
-            elif abs_q <= cfg.exit_q or result.state == MarketState.NEGATIVE_BIAS:
+            elif q <= cfg.exit_q or result.state == MarketState.NEGATIVE_BIAS:
                 desired = Action.FLAT
                 reason = "exit_buy"
         elif self.current_action == Action.SELL:
             if q >= cfg.entry_q:
                 desired = Action.BUY
                 reason = "flip_buy"
-            elif abs_q <= cfg.exit_q or result.state == MarketState.POSITIVE_BIAS:
+            elif q >= -cfg.exit_q or result.state == MarketState.POSITIVE_BIAS:
                 desired = Action.FLAT
                 reason = "exit_sell"
 
+        if desired == Action.SELL and not cfg.allow_short:
+            desired = Action.FLAT
+            reason = "short_disabled"
+
         if desired != self.current_action:
             self.current_action = desired
-            self._cooldown_left = cfg.cooldown_bars
+            self.current_size = base_size
+            # +1, mert a számláló a következő step() elején azonnal csökken
+            self._cooldown_left = cfg.cooldown_bars + 1
 
-        size = base_size if self.current_action != Action.FLAT else 0.0
+        size = self.current_size if self.current_action != Action.FLAT else 0.0
         return TradeIntent(self.current_action, size, reason)
 
 
