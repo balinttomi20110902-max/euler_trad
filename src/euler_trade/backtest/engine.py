@@ -9,6 +9,8 @@ class BacktestConfig:
     fee_bps: float = 2.0        # jutalék bázispontban (0.02%)
     spread_bps: float = 1.0     # spread bázispontban
     slippage_bps: float = 1.0   # csúszás bázispontban
+    stop_atr_mult: float | None = None   # pl. 2.0; None = nincs stop
+    risk_per_trade: float = 0.01         # stop mellett: a tőke 1%-a
 
 
 @dataclass(frozen=True)
@@ -46,12 +48,21 @@ def run_backtest(
     intents: list[TradeIntent],
     config: BacktestConfig = BacktestConfig(),
     opens: list[float] | None = None,
+    highs: list[float] | None = None,
+    lows: list[float] | None = None,
+    atr: list[float] | None = None,
 ) -> BacktestSummary:
     if len(prices) < 2 or len(intents) != len(prices):
         raise ValueError("prices legalább 2 elemű legyen, és intents hossza egyezzen meg vele.")
 
     if opens is not None and len(opens) != len(prices):
         raise ValueError("opens hossza egyezzen meg a prices hosszával.")
+
+    use_stop = config.stop_atr_mult is not None
+    if use_stop and any(x is None or len(x) != len(prices) for x in (highs, lows, atr)):
+        raise ValueError("Stop-losshoz highs, lows és atr is kell, a prices hosszával.")
+    stop = 0.0
+    blocked = 0   # stop után ebbe az irányba nincs újranyitás, amíg a jel nem vált
 
     equity = config.initial_capital
     peak = equity
@@ -77,6 +88,28 @@ def run_backtest(
 
         # 2. váltás a mai nyitóáron, az előző záráskor hozott döntés alapján
         desired_pos = _target_from_intent(intents[i - 1])
+        reason = intents[i - 1].reason
+        side = (pos > 0) - (pos < 0)
+
+        if use_stop:
+            # árrés: a nyitóár már a stopon túl van -> kilépés nyitóáron
+            if side != 0 and (fill_price - stop) * side <= 0:
+                blocked, desired_pos, reason = side, 0.0, "stop_loss"
+            want = (desired_pos > 0) - (desired_pos < 0)
+            if blocked and want == blocked:
+                desired_pos = 0.0
+            else:
+                blocked = 0
+                if want != 0 and want == side:
+                    desired_pos = pos          # a méret kötés közben nem változik
+                elif want != 0:
+                    a = atr[i - 1]             # csak a döntéskor ismert ATR
+                    if a > 0:                  # NaN vagy 0 esetén nincs belépés
+                        dist = config.stop_atr_mult * a
+                        desired_pos = want * min(1.0, config.risk_per_trade / (dist / fill_price))
+                        stop = fill_price - want * dist
+                    else:
+                        desired_pos = 0.0
         turnover = abs(desired_pos - pos)
         if turnover > 0:
             trade_count += 1
@@ -90,7 +123,7 @@ def run_backtest(
                 open_trade.fees += exit_fee
                 open_trade.exit_step = i
                 open_trade.exit_price = fill_price
-                open_trade.exit_reason = intents[i - 1].reason
+                open_trade.exit_reason = reason
                 open_trade.net_pnl = equity - exit_fee - open_trade.start_equity
                 open_trade = None
             if desired_pos != 0:
@@ -99,7 +132,7 @@ def run_backtest(
                     direction="LONG" if desired_pos > 0 else "SHORT",
                     weight=abs(desired_pos),
                     entry_price=fill_price,
-                    entry_reason=intents[i - 1].reason,
+                    entry_reason=reason,
                     start_equity=equity - exit_fee,
                     fees=equity * abs(desired_pos) * cost_rate_per_turnover,
                 )
@@ -108,8 +141,26 @@ def run_backtest(
             open_trade.fees += cost_paid
 
         pos = desired_pos
-        gross_pnl = equity * pos * (curr_price - fill_price) / fill_price
-        equity = equity + gross_pnl - cost_paid
+        side = (pos > 0) - (pos < 0)
+        hit = use_stop and side != 0 and (lows[i] <= stop if side > 0 else highs[i] >= stop)
+        exit_price = stop if hit else curr_price
+        equity -= cost_paid
+        # a bruttó eredmény a belépési díj előtti tőkére számol
+        equity += (equity + cost_paid) * pos * (exit_price - fill_price) / fill_price
+
+        if hit:
+            exit_fee = equity * abs(pos) * cost_rate_per_turnover
+            equity -= exit_fee
+            cost_paid += exit_fee
+            total_costs += exit_fee
+            trade_count += 1
+            open_trade.fees += exit_fee
+            open_trade.exit_step = i
+            open_trade.exit_price = stop
+            open_trade.exit_reason = "stop_loss"
+            open_trade.net_pnl = equity - open_trade.start_equity
+            open_trade = None
+            blocked, pos = side, 0.0
 
         if equity > peak:
             peak = equity
